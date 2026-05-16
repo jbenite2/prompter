@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prompter</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h1>Prompter</h1>
+      </div>
+      <div class="sidebar-actions">
+        <button id="new-prompt-btn" class="btn btn-primary">+ New Prompt</button>
+        <button id="from-template-btn" class="btn btn-secondary">From Template</button>
+      </div>
+      <div class="search-box">
+        <input type="text" id="search-input" placeholder="Search prompts...">
+      </div>
+      <nav class="prompt-list" id="prompt-list"></nav>
+    </aside>
+
+    <main class="editor" id="editor">
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon">✦</div>
+        <h2>Welcome to Prompter</h2>
+        <p>Create a new prompt or select one from the sidebar to get started.</p>
+        <button class="btn btn-primary" id="empty-new-btn">Create Your First Prompt</button>
+      </div>
+
+      <div class="editor-content hidden" id="editor-content">
+        <div class="editor-header">
+          <input type="text" id="prompt-title" class="prompt-title-input" placeholder="Untitled Prompt">
+          <div class="editor-actions">
+            <button class="btn btn-icon" id="copy-btn" title="Copy to clipboard">📋</button>
+            <button class="btn btn-icon btn-danger" id="delete-btn" title="Delete prompt">🗑️</button>
+          </div>
+        </div>
+        <div class="sections-container" id="sections-container"></div>
+        <div class="add-section-row">
+          <button class="btn btn-ghost" id="add-section-btn">+ Add Section</button>
+        </div>
+        <div class="preview-toggle">
+          <button class="btn btn-secondary" id="preview-btn">Preview Full Prompt</button>
+        </div>
+        <div class="preview-panel hidden" id="preview-panel">
+          <pre id="preview-text"></pre>
+        </div>
+      </div>
+    </main>
+
+    <!-- Template Modal -->
+    <div class="modal hidden" id="template-modal">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content">
+        <h2>Choose a Template</h2>
+        <div class="template-grid" id="template-grid"></div>
+        <button class="btn btn-ghost modal-close" id="modal-close">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
