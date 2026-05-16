@@ -89,7 +89,10 @@ function duplicatePrompt(id) {
   const copy = {
     id: generateId(),
     title: original.title + ' (copy)',
-    sections: original.sections.map(s => ({ ...s })),
+    sections: original.sections.map(s => ({
+      ...s,
+      images: s.images ? s.images.map(img => ({ ...img })) : undefined
+    })),
     createdAt: Date.now(),
     updatedAt: Date.now()
   };
@@ -128,15 +131,20 @@ function renderEditor() {
   document.getElementById('prompt-title').value = prompt.title;
 
   const container = document.getElementById('sections-container');
-  container.innerHTML = prompt.sections.map((section, i) => `
+  container.innerHTML = prompt.sections.map((section, i) => {
+    const images = section.images || [];
+    return `
     <div class="section-block" data-index="${i}">
       <div class="section-header">
         <input class="section-label" value="${section.label}" data-field="label" data-index="${i}">
-        <button class="section-remove" data-index="${i}">×</button>
+        <div class="section-header-right">
+          ${images.length > 0 ? `<div class="image-chips">${images.map((img, j) => `<div class="image-chip" data-section="${i}" data-img="${j}"><img src="" data-filename="${img.filename}" alt="${img.filename}"><button class="image-chip-remove" data-section="${i}" data-img="${j}">×</button></div>`).join('')}</div>` : ''}
+          <button class="section-remove" data-index="${i}">×</button>
+        </div>
       </div>
       <textarea class="section-textarea" placeholder="${section.placeholder || ''}" data-field="content" data-index="${i}">${section.content}</textarea>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 
   container.querySelectorAll('.section-textarea').forEach(el => {
     el.addEventListener('input', (e) => {
@@ -160,10 +168,84 @@ function renderEditor() {
   container.querySelectorAll('.section-remove').forEach(el => {
     el.addEventListener('click', (e) => {
       const idx = parseInt(e.target.dataset.index);
+      const section = prompt.sections[idx];
+      if (section.images) {
+        section.images.forEach(img => window.api.deleteImage(img.filename));
+      }
       prompt.sections.splice(idx, 1);
       prompt.updatedAt = Date.now();
       save();
       renderEditor();
+    });
+  });
+
+  // Load image chip thumbnails
+  container.querySelectorAll('.image-chip img').forEach(async (el) => {
+    const filePath = await window.api.getImagePath(el.dataset.filename);
+    el.src = 'file://' + filePath;
+  });
+
+  // Click chip to view full size
+  container.querySelectorAll('.image-chip').forEach(el => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.image-chip-remove')) return;
+      const img = el.querySelector('img');
+      if (img && img.src) showLightbox(img.src);
+    });
+  });
+
+  // Remove image from chip
+  container.querySelectorAll('.image-chip-remove').forEach(el => {
+    el.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const si = parseInt(el.dataset.section);
+      const ii = parseInt(el.dataset.img);
+      const section = prompt.sections[si];
+      if (section.images && section.images[ii]) {
+        await window.api.deleteImage(section.images[ii].filename);
+        section.images.splice(ii, 1);
+        prompt.updatedAt = Date.now();
+        save();
+        renderEditor();
+      }
+    });
+  });
+
+  // Paste image from clipboard into section
+  container.querySelectorAll('.section-textarea').forEach(el => {
+    el.addEventListener('paste', (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      const imageFiles = [];
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        const idx = parseInt(el.dataset.index);
+        handleFiles(imageFiles, prompt, idx);
+      }
+    });
+  });
+
+  // Drag and drop on entire section block
+  container.querySelectorAll('.section-block').forEach(el => {
+    el.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.classList.add('drag-over');
+    });
+    el.addEventListener('dragleave', (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove('drag-over');
+    });
+    el.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.classList.remove('drag-over');
+      const idx = parseInt(el.dataset.index);
+      const files = e.dataTransfer.files;
+      if (files.length > 0) handleFiles(files, prompt, idx);
     });
   });
 }
@@ -195,8 +277,14 @@ function getFullPromptText() {
   if (!prompt) return '';
 
   return prompt.sections
-    .filter(s => s.content.trim())
-    .map(s => `## ${s.label}\n${s.content}`)
+    .filter(s => s.content.trim() || (s.images && s.images.length > 0))
+    .map(s => {
+      let text = `## ${s.label}\n${s.content}`;
+      if (s.images && s.images.length > 0) {
+        text += `\n\n[${s.images.length} image${s.images.length > 1 ? 's' : ''} attached — use Export Images to include them]`;
+      }
+      return text;
+    })
     .join('\n\n');
 }
 
@@ -210,6 +298,56 @@ function formatDate(ts) {
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function handleFiles(files, prompt, sectionIndex) {
+  const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+  if (imageFiles.length === 0) return;
+
+  const section = prompt.sections[sectionIndex];
+  if (!section.images) section.images = [];
+
+  let processed = 0;
+  imageFiles.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const result = await window.api.saveImage({
+        dataUrl: e.target.result,
+        promptId: prompt.id,
+        sectionIndex
+      });
+      if (result) {
+        section.images.push({ filename: result.filename });
+        prompt.updatedAt = Date.now();
+        processed++;
+        if (processed === imageFiles.length) {
+          save();
+          renderEditor();
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function showLightbox(src) {
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  lb.innerHTML = `<img src="${src}">`;
+  lb.addEventListener('click', () => lb.remove());
+  document.body.appendChild(lb);
+}
+
+function getAllImages(prompt) {
+  const images = [];
+  for (const section of prompt.sections) {
+    if (section.images) {
+      for (const img of section.images) {
+        images.push({ ...img, sectionLabel: section.label });
+      }
+    }
+  }
+  return images;
 }
 
 // Event listeners
@@ -279,6 +417,27 @@ document.getElementById('delete-btn').addEventListener('click', () => {
   activePromptId = state.prompts.length > 0 ? state.prompts[0].id : null;
   save();
   render();
+});
+
+document.getElementById('export-images-btn').addEventListener('click', async () => {
+  const prompt = state.prompts.find(p => p.id === activePromptId);
+  if (!prompt) return;
+  const images = getAllImages(prompt);
+  if (images.length === 0) {
+    const btn = document.getElementById('export-images-btn');
+    btn.textContent = 'No images';
+    setTimeout(() => { btn.textContent = '🖼️'; }, 1500);
+    return;
+  }
+  const result = await window.api.exportImages({
+    promptTitle: (prompt.title || 'untitled').replace(/[^a-zA-Z0-9-_ ]/g, ''),
+    images
+  });
+  if (result) {
+    const btn = document.getElementById('export-images-btn');
+    btn.textContent = '✓';
+    setTimeout(() => { btn.textContent = '🖼️'; }, 1500);
+  }
 });
 
 document.getElementById('preview-btn').addEventListener('click', () => {

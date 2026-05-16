@@ -1,8 +1,13 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const dataPath = path.join(app.getPath('userData'), 'prompts.json');
+const imagesDir = path.join(app.getPath('userData'), 'images');
+
+if (!fs.existsSync(imagesDir)) {
+  fs.mkdirSync(imagesDir, { recursive: true });
+}
 
 function loadData() {
   try {
@@ -85,4 +90,48 @@ ipcMain.handle('load-data', () => loadData());
 ipcMain.handle('save-data', (_, data) => {
   saveData(data);
   return true;
+});
+
+ipcMain.handle('save-image', (_, { dataUrl, promptId, sectionIndex }) => {
+  const match = dataUrl.match(/^data:image\/([\w+]+);base64,(.+)$/);
+  if (!match) return null;
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const buffer = Buffer.from(match[2], 'base64');
+  const filename = `${promptId}_${sectionIndex}_${Date.now()}.${ext}`;
+  const filePath = path.join(imagesDir, filename);
+  fs.writeFileSync(filePath, buffer);
+  return { filename, path: filePath };
+});
+
+ipcMain.handle('get-image-path', (_, filename) => {
+  return path.join(imagesDir, filename);
+});
+
+ipcMain.handle('delete-image', (_, filename) => {
+  const filePath = path.join(imagesDir, filename);
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  return true;
+});
+
+ipcMain.handle('export-images', async (_, { promptTitle, images }) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose export folder',
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (result.canceled) return null;
+
+  const destDir = path.join(result.filePaths[0], promptTitle || 'prompt-images');
+  if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+
+  const exported = [];
+  for (const img of images) {
+    const src = path.join(imagesDir, img.filename);
+    if (fs.existsSync(src)) {
+      const dest = path.join(destDir, img.filename);
+      fs.copyFileSync(src, dest);
+      exported.push(dest);
+    }
+  }
+  shell.openPath(destDir);
+  return exported;
 });
